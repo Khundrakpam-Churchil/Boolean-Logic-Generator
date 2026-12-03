@@ -185,11 +185,11 @@ def minimize_truth_table(tt: TruthTable, form: str = "SOP") -> Dict[str, str]:
     return expressions
 
 
-_TOKEN_RE = re.compile(r"\s*(1'b0|1'b1|[A-Za-z_][A-Za-z0-9_]*|[~&|()])")
+_TOKEN_RE = re.compile(r"\s*(1'b0|1'b1|[A-Za-z_][A-Za-z0-9_]*|[~&|^()])")
 
 
 def evaluate_verilog_expr(expr: str, env: Dict[str, int]) -> int:
-    """Evaluate a Verilog boolean expression (~, &, |, 1'b0, 1'b1) for an input env."""
+    """Evaluate a Verilog boolean expression (~, &, |, ^, 1'b0, 1'b1) for an input env."""
     tokens: List[str] = []
     pos = 0
     while pos < len(expr):
@@ -213,10 +213,17 @@ def evaluate_verilog_expr(expr: str, env: Dict[str, int]) -> int:
         return tok
 
     def parse_or() -> int:
-        val = parse_and()
+        val = parse_xor()
         while peek() == "|":
             consume()
-            val = val | parse_and()
+            val = val | parse_xor()
+        return val
+
+    def parse_xor() -> int:
+        val = parse_and()
+        while peek() == "^":
+            consume()
+            val = val ^ parse_and()
         return val
 
     def parse_and() -> int:
@@ -275,4 +282,56 @@ def self_check(tt: TruthTable, expressions: Dict[str, str]) -> None:
                     f"Self-check failed for output '{out_name}' at row {row_idx} "
                     f"(inputs={env}): expected {expected}, got {actual} (expr={expr})."
                 )
+
+
+def generate_truth_table_from_expressions(
+    inputs: Sequence[str],
+    expr_text: str,
+) -> tuple[TruthTable, Dict[str, str]]:
+    """Generate a complete 2^N TruthTable from `out = expr` lines."""
+    clean_inputs = [inp.strip() for inp in inputs if inp.strip()]
+    if not (1 <= len(clean_inputs) <= 8):
+        raise ValueError(f"Number of inputs must be between 1 and 8 (got {len(clean_inputs)}).")
+    if len(set(clean_inputs)) != len(clean_inputs):
+        raise ValueError(f"Duplicate input names: {clean_inputs}")
+
+    outputs: List[str] = []
+    expressions: Dict[str, str] = {}
+    for line_no, raw_line in enumerate(expr_text.splitlines(), start=1):
+        line = raw_line.strip()
+        if not line:
+            continue
+        if "=" not in line:
+            raise ValueError(f"Line {line_no} must be in 'output = expression' format: {line!r}")
+        out_name, expr = line.split("=", 1)
+        out_name = out_name.strip()
+        expr = expr.strip().rstrip(";")
+        if not out_name or not expr:
+            raise ValueError(f"Invalid assignment on line {line_no}: {line!r}")
+        if out_name in expressions:
+            raise ValueError(f"Duplicate output '{out_name}' on line {line_no}.")
+        outputs.append(out_name)
+        expressions[out_name] = expr
+
+    if not outputs:
+        raise ValueError("No output expressions provided.")
+
+    n_in = len(clean_inputs)
+    input_rows: List[List[int]] = []
+    output_rows: List[List[str]] = []
+
+    for i in range(1 << n_in):
+        in_row = [(i >> (n_in - 1 - b)) & 1 for b in range(n_in)]
+        env = dict(zip(clean_inputs, in_row))
+        out_row = [str(evaluate_verilog_expr(expressions[out], env)) for out in outputs]
+        input_rows.append(in_row)
+        output_rows.append(out_row)
+
+    tt = TruthTable(
+        inputs=clean_inputs,
+        outputs=outputs,
+        input_rows=input_rows,
+        output_rows=output_rows,
+    )
+    return tt, expressions
 

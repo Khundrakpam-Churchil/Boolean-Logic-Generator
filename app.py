@@ -19,7 +19,13 @@ except ImportError:
     HAS_CTK = False
 
 from metrics import compute_metrics
-from minimize import TruthTable, minimize_truth_table, parse_csv_truth_table, self_check
+from minimize import (
+    TruthTable,
+    generate_truth_table_from_expressions,
+    minimize_truth_table,
+    parse_csv_truth_table,
+    self_check,
+)
 from sv_gen import generate_sv_module, generate_sv_testbench
 from vivado_runner import VivadoResult, run_vivado_simulation_async
 
@@ -185,6 +191,7 @@ class BooleanDashboardApp:
             font=("Segoe UI", 13, "bold"),
         ).pack(side=tk.LEFT)
         ttk.Button(top_bar, text="Settings", command=self._open_settings).pack(side=tk.RIGHT)
+        ttk.Button(top_bar, text="Reset", command=self._reset_all).pack(side=tk.RIGHT, padx=(0, 8))
 
         # Notebook tabs
         self.notebook = ttk.Notebook(self.root)
@@ -204,6 +211,9 @@ class BooleanDashboardApp:
 
         ttk.Button(ctrl, text="Load CSV...", command=self._load_csv_file).pack(side=tk.LEFT)
         ttk.Button(ctrl, text="Paste CSV...", command=self._paste_csv_dialog).pack(side=tk.LEFT, padx=(6, 0))
+        ttk.Button(ctrl, text="Boolean -> Truth Table...", command=self._boolean_to_tt_dialog).pack(
+            side=tk.LEFT, padx=(6, 0)
+        )
 
         ttk.Label(ctrl, text="Inputs (blank=auto):").pack(side=tk.LEFT, padx=(14, 4))
         ttk.Entry(ctrl, textvariable=self.num_inputs_var, width=5).pack(side=tk.LEFT)
@@ -278,7 +288,7 @@ class BooleanDashboardApp:
 
         sv_frame = ttk.LabelFrame(left, text="Generated SystemVerilog (.sv)", padding=6)
         sv_frame.pack(fill=tk.BOTH, expand=True)
-        self.sv_text = tk.Text(sv_frame, wrap=tk.NONE, font=("Consolas", 10))
+        self.sv_text = tk.Text(sv_frame, wrap=tk.WORD, font=("Consolas", 10))
         self.sv_text.pack(fill=tk.BOTH, expand=True)
 
         right = ttk.Frame(paned)
@@ -323,7 +333,11 @@ class BooleanDashboardApp:
         num_in = int(num_in_str) if num_in_str else None
         tt = parse_csv_truth_table(csv_text, num_inputs=num_in)
         self.current_tt = tt
+        self.current_exprs = {}
         self.grid_headers = tt.inputs + tt.outputs
+        self.self_check_label.configure(text="Self-check: Not run yet", foreground="black")
+        self.expr_text.delete("1.0", tk.END)
+        self.send_tab2_btn.configure(state=tk.DISABLED)
 
         for child in self.grid_inner.winfo_children():
             child.destroy()
@@ -481,6 +495,58 @@ class BooleanDashboardApp:
 
         ttk.Button(dlg, text="Load", command=_apply).pack(pady=(0, 10))
 
+    def _boolean_to_tt_dialog(self) -> None:
+        dlg = tk.Toplevel(self.root)
+        dlg.title("Boolean -> Truth Table")
+        dlg.geometry("560x400")
+        dlg.transient(self.root)
+        dlg.grab_set()
+
+        frame = ttk.Frame(dlg, padding=10)
+        frame.pack(fill=tk.BOTH, expand=True)
+
+        ttk.Label(frame, text="Input names (comma-separated, MSB first):").pack(anchor=tk.W)
+        default_ins = ", ".join(self.current_tt.inputs) if self.current_tt else "a, b"
+        in_var = tk.StringVar(value=default_ins)
+        ttk.Entry(frame, textvariable=in_var).pack(fill=tk.X, pady=(2, 8))
+
+        ttk.Label(
+            frame,
+            text="Boolean expressions (one per line: output = expr; operators: ~, &, |, ^, 1'b0, 1'b1):",
+        ).pack(anchor=tk.W)
+        txt = tk.Text(frame, font=("Consolas", 10))
+        txt.pack(fill=tk.BOTH, expand=True, pady=(2, 8))
+        if self.current_exprs:
+            for k, v in self.current_exprs.items():
+                txt.insert(tk.END, f"{k} = {v}\n")
+        else:
+            txt.insert(tk.END, "sum = a ^ b\ncarry = a & b\n")
+
+        def _apply() -> None:
+            try:
+                inputs = [s.strip() for s in in_var.get().split(",") if s.strip()]
+                tt, exprs = generate_truth_table_from_expressions(inputs, txt.get("1.0", tk.END))
+                csv_lines = [",".join(tt.inputs + tt.outputs)]
+                for in_r, out_r in zip(tt.input_rows, tt.output_rows):
+                    csv_lines.append(",".join([str(v) for v in in_r] + out_r))
+                self.num_inputs_var.set(str(len(tt.inputs)))
+                self._load_csv_into_grid("\n".join(csv_lines))
+                self.current_tt = tt
+                self.current_exprs = exprs
+                self.self_check_label.configure(
+                    text=f"Self-check: PASS ({len(tt.input_rows)} rows generated from Boolean)",
+                    foreground="green",
+                )
+                self.expr_text.delete("1.0", tk.END)
+                for out_name, expr in exprs.items():
+                    self.expr_text.insert(tk.END, f"{out_name} = {expr}\n\n")
+                self.send_tab2_btn.configure(state=tk.NORMAL)
+                dlg.destroy()
+            except Exception as exc:
+                messagebox.showerror("Boolean Parse Error", str(exc), parent=dlg)
+
+        ttk.Button(frame, text="Generate Truth Table", command=_apply).pack(anchor=tk.E)
+
     def _generate_boolean(self) -> None:
         try:
             num_in_str = self.num_inputs_var.get().strip()
@@ -515,6 +581,11 @@ class BooleanDashboardApp:
         self.ports_label.configure(
             text=f"Inputs: {', '.join(self.current_tt.inputs)}  |  Outputs: {', '.join(self.current_tt.outputs)}"
         )
+        for item in self.sim_tree.get_children():
+            self.sim_tree.delete(item)
+        self.metrics_label.configure(text="ER: -   |   MED: -   |   MRED: -")
+        self.log_text.delete("1.0", tk.END)
+        self.log_text.insert(tk.END, "Ready. Click 'Verify in Vivado' to simulate.\n")
         self.notebook.select(self.tab2)
 
     def _copy_sv(self) -> None:
@@ -597,6 +668,28 @@ class BooleanDashboardApp:
             text=f"ER: {m.er:.4f} ({m.error_count}/{m.total_rows})   |   "
             f"MED: {m.med:.4f}   |   MRED: {m.mred:.4f} (skipped {m.mred_skipped_zero_exact} exact=0 rows)"
         )
+
+    def _reset_all(self) -> None:
+        self.current_tt = None
+        self.current_exprs = {}
+        self.num_inputs_var.set("")
+        self.grid_headers = []
+        self.grid_vars.clear()
+        self.grid_metric_labels.clear()
+        self.grid_row_entries.clear()
+        for child in self.grid_inner.winfo_children():
+            child.destroy()
+
+        self.self_check_label.configure(text="Self-check: Not run yet", foreground="black")
+        self.expr_text.delete("1.0", tk.END)
+        self.send_tab2_btn.configure(state=tk.DISABLED)
+
+        self.sv_text.delete("1.0", tk.END)
+        self.ports_label.configure(text="Ports: (none)")
+        for item in self.sim_tree.get_children():
+            self.sim_tree.delete(item)
+        self.metrics_label.configure(text="ER: -   |   MED: -   |   MRED: -")
+        self.log_text.delete("1.0", tk.END)
 
     def _open_settings(self) -> None:
         def _refresh_all() -> None:

@@ -5,6 +5,7 @@ import pytest
 from metrics import compute_metrics
 from minimize import (
     evaluate_verilog_expr,
+    generate_truth_table_from_expressions,
     minimize_truth_table,
     parse_csv_truth_table,
     self_check,
@@ -133,5 +134,20 @@ def test_user_approx_5_3_example_csv():
     assert res.error_count == 8
     assert res.er == pytest.approx(0.25)
     assert res.med == pytest.approx(0.5)
+
+
+def test_boolean_to_truth_table_round_trip():
+    tt, exprs = generate_truth_table_from_expressions(
+        ["a", "b"],
+        "sum = a ^ b\ncarry = a & b\n",
+    )
+    assert tt.inputs == ["a", "b"]
+    assert tt.outputs == ["sum", "carry"]
+    assert tt.input_rows == [[0, 0], [0, 1], [1, 0], [1, 1]]
+    assert tt.output_rows == [["0", "0"], ["1", "0"], ["1", "0"], ["0", "1"]]
+    self_check(tt, exprs)
+
+    minimized = minimize_truth_table(tt, form="SOP")
+    self_check(tt, minimized)
 
 

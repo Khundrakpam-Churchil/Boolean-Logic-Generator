@@ -9,3 +9,4 @@ examples/vivado_sim_*/
 *.pb
 *.wdb
 xsim.dir/
+
