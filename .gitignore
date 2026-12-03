@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+config.json
+vivado_sim_*/
+examples/vivado_sim_*/
+*.jou
+*.log
+*.pb
+*.wdb
+xsim.dir/

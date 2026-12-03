@@ -1,0 +1,4 @@
+sympy>=1.12
+customtkinter>=5.2.0
+pytest>=8.0.0
+
