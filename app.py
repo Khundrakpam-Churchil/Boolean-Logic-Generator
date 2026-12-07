@@ -24,6 +24,7 @@ from minimize import (
     generate_truth_table_from_expressions,
     minimize_truth_table,
     parse_csv_truth_table,
+    parse_excel_truth_table,
     self_check,
 )
 from sv_gen import generate_sv_module, generate_sv_testbench
@@ -209,7 +210,7 @@ class BooleanDashboardApp:
         ctrl = ttk.Frame(self.tab1)
         ctrl.pack(fill=tk.X, pady=(0, 8))
 
-        ttk.Button(ctrl, text="Load CSV...", command=self._load_csv_file).pack(side=tk.LEFT)
+        ttk.Button(ctrl, text="Load CSV / Excel...", command=self._load_csv_file).pack(side=tk.LEFT)
         ttk.Button(ctrl, text="Paste CSV...", command=self._paste_csv_dialog).pack(side=tk.LEFT, padx=(6, 0))
         ttk.Button(ctrl, text="Boolean -> Truth Table...", command=self._boolean_to_tt_dialog).pack(
             side=tk.LEFT, padx=(6, 0)
@@ -465,16 +466,30 @@ class BooleanDashboardApp:
 
     def _load_csv_file(self) -> None:
         path = filedialog.askopenfilename(
-            title="Open Truth Table CSV",
-            filetypes=[("CSV files", "*.csv"), ("All files", "*.*")],
+            title="Open Truth Table (CSV or Excel)",
+            filetypes=[
+                ("Truth Table files", "*.csv;*.xlsx;*.xlsm"),
+                ("CSV files", "*.csv"),
+                ("Excel files", "*.xlsx;*.xlsm"),
+                ("All files", "*.*"),
+            ],
         )
         if not path:
             return
         try:
-            with open(path, "r", encoding="utf-8") as f:
-                self._load_csv_into_grid(f.read())
+            if path.lower().endswith((".xlsx", ".xlsm")):
+                num_in_str = self.num_inputs_var.get().strip()
+                num_in = int(num_in_str) if num_in_str else None
+                tt = parse_excel_truth_table(path, num_inputs=num_in)
+                csv_lines = [",".join(tt.inputs + tt.outputs)]
+                for in_r, out_r in zip(tt.input_rows, tt.output_rows):
+                    csv_lines.append(",".join([str(v) for v in in_r] + out_r))
+                self._load_csv_into_grid("\n".join(csv_lines))
+            else:
+                with open(path, "r", encoding="utf-8") as f:
+                    self._load_csv_into_grid(f.read())
         except Exception as exc:
-            messagebox.showerror("CSV Load Error", str(exc))
+            messagebox.showerror("File Load Error", str(exc))
 
     def _paste_csv_dialog(self) -> None:
         dlg = tk.Toplevel(self.root)

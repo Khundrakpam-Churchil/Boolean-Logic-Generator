@@ -110,6 +110,74 @@ def parse_csv_truth_table(csv_text: str, num_inputs: Optional[int] = None) -> Tr
     )
 
 
+def _cell_to_str(val) -> str:
+    """Normalize an Excel cell value to a clean string ('0', '1', 'x', or header)."""
+    if val is None:
+        return ""
+    if isinstance(val, bool):
+        return "1" if val else "0"
+    if isinstance(val, (int, float)):
+        if float(val).is_integer():
+            return str(int(val))
+    return str(val).strip()
+
+
+def parse_excel_truth_table(xlsx_path: str, num_inputs: Optional[int] = None) -> TruthTable:
+    """Parse an Excel (.xlsx/.xlsm) truth table.
+
+    Supports both plain truth tables (input columns first, then output columns)
+    and annotated compressor sheets containing 'x4..x0' and 'Approx sum_a/c1_a/c2_a'.
+    """
+    try:
+        import openpyxl
+    except ImportError as exc:
+        raise ImportError("openpyxl is required to load Excel files. Run: pip install openpyxl") from exc
+
+    wb = openpyxl.load_workbook(xlsx_path, data_only=True)
+    ws = wb.active
+
+    # 1. Check for annotated compressor format (e.g. Set E / Set U / Set F sheets)
+    annotated_cols = ["x4", "x3", "x2", "x1", "x0", "Approx sum_a", "Approx c1_a", "Approx c2_a"]
+    for r in range(1, ws.max_row + 1):
+        row_vals = [_cell_to_str(ws.cell(r, c).value) for c in range(1, ws.max_column + 1)]
+        if all(col in row_vals for col in annotated_cols):
+            col_indices = [row_vals.index(col) + 1 for col in annotated_cols]
+            lines = ["x4,x3,x2,x1,x0,sum_a,c1_a,c2_a"]
+            for dr in range(r + 1, ws.max_row + 1):
+                vals = [_cell_to_str(ws.cell(dr, ci).value) for ci in col_indices]
+                if not any(vals):
+                    continue
+                if any(v.lower() not in ("0", "1", "x") for v in vals):
+                    break
+                lines.append(",".join(vals))
+            if len(lines) > 1:
+                return parse_csv_truth_table("\n".join(lines), num_inputs=5)
+
+    # 2. Fallback: plain truth table (first non-empty row = headers, subsequent non-empty rows = data)
+    raw_rows: List[List[str]] = []
+    for r in range(1, ws.max_row + 1):
+        row_vals = [_cell_to_str(ws.cell(r, c).value) for c in range(1, ws.max_column + 1)]
+        if any(row_vals):
+            raw_rows.append(row_vals)
+
+    if len(raw_rows) < 2:
+        raise ValueError(f"Excel file '{xlsx_path}' does not contain a valid truth table.")
+
+    # Trim trailing empty columns based on header row
+    headers = raw_rows[0]
+    while headers and headers[-1] == "":
+        headers.pop()
+    num_cols = len(headers)
+
+    csv_lines = [",".join(headers)]
+    for row in raw_rows[1:]:
+        trimmed = row[:num_cols]
+        if any(trimmed):
+            csv_lines.append(",".join(trimmed))
+
+    return parse_csv_truth_table("\n".join(csv_lines), num_inputs=num_inputs)
+
+
 def sympy_to_verilog(expr) -> str:
     """Convert a SymPy boolean expression into a Verilog expression (~, &, |)."""
     if expr is BooleanTrue or expr == True:  # noqa: E712

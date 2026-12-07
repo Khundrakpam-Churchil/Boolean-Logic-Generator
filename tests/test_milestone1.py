@@ -8,6 +8,7 @@ from minimize import (
     generate_truth_table_from_expressions,
     minimize_truth_table,
     parse_csv_truth_table,
+    parse_excel_truth_table,
     self_check,
 )
 from sv_gen import generate_sv_module, generate_sv_testbench
@@ -149,5 +150,27 @@ def test_boolean_to_truth_table_round_trip():
 
     minimized = minimize_truth_table(tt, form="SOP")
     self_check(tt, minimized)
+
+
+def test_parse_excel_truth_table(tmp_path):
+    import openpyxl
+
+    # Plain Excel truth table
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(["a", "b", "y"])
+    ws.append([0, 0, 0])
+    ws.append([0, 1, 1])
+    ws.append([1, 0, 1])
+    ws.append([1, 1, 0])
+    plain_path = tmp_path / "plain.xlsx"
+    wb.save(plain_path)
+
+    tt = parse_excel_truth_table(str(plain_path))
+    assert tt.inputs == ["a", "b"]
+    assert tt.outputs == ["y"]
+    assert tt.output_rows == [["0"], ["1"], ["1"], ["0"]]
+    exprs = minimize_truth_table(tt)
+    self_check(tt, exprs)
 
 
